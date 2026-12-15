@@ -66,7 +66,7 @@ module.exports=class InkExtras extends Plugin{
   const button=view.addAction('shapes','文字与图形',()=>toggle())
   const bar=el(root,'div','ix-bar handwriting-mobile-tools-extra')
   bar.hidden=true
-  let mode='text',edit,drag,frame,dirty=true
+  let mode=null,edit,drag,frame,dirty=true
   if(!this.histories.has(file))this.histories.set(file,{past:[],future:[]})
   const {past,future}=this.histories.get(file)
   const buttons={},layers=new Map(),ctrl=new win.AbortController()
@@ -90,10 +90,13 @@ module.exports=class InkExtras extends Plugin{
    edit?.finish();mode=k
    ring.hidden=true
    root.classList.toggle('ix-erasing',!bar.hidden&&mode==='delete')
-   for(const key in buttons)buttons[key].classList.toggle('is-active',key===k)
+   for(const key in buttons){
+    buttons[key].classList.toggle('is-active',key===k)
+    buttons[key].setAttribute('aria-pressed',String(key===k))
+   }
    refresh()
   }
-  for(const [k,i,l] of tools)buttons[k]=btn(i,l,()=>choose(k))
+  for(const [k,i,l] of tools)buttons[k]=btn(i,l,()=>choose(mode===k?null:k))
   const color=el(bar,'input','ix-color');color.type='color';color.value='#d32e42';color.title='颜色'
   const size=el(bar,'select','ix-size');size.title='字号'
   for(const v of [12,16,20,24,32])size.add(new win.Option(v,v))
@@ -115,7 +118,7 @@ module.exports=class InkExtras extends Plugin{
   updateButtons()
   btn('x','收起，返回手写',()=>toggle(false))
   function toggle(open=bar.hidden){
-   bar.hidden=!open;button.classList.toggle('is-active',open);choose(mode)
+   bar.hidden=!open;button.classList.toggle('is-active',open);choose(null)
   }
   const replace=(next,remember=true)=>{
    if(remember){future.length=0;past.push(items());if(past.length>60)past.shift()}
@@ -131,16 +134,18 @@ module.exports=class InkExtras extends Plugin{
    for(const [p,l] of layers)if(!root.contains(p)||l.parentNode!==p){
     resize.unobserve(p);layers.delete(p);l.remove()
    }
-   if(drag||edit)return
+   if(drag)return
    for(const p of root.querySelectorAll('div.page[data-page-number]')){
     const page=Number(p.dataset.pageNumber),list=items().filter(a=>a.page===page)
     let l=layers.get(p)
-    if(bar.hidden&&!list.length){if(l){resize.unobserve(p);l.remove();layers.delete(p)}continue}
+    if((bar.hidden||!mode)&&!list.length){if(l){resize.unobserve(p);l.remove();layers.delete(p)}continue}
     if(!l){l=el(p,'div','ix-layer');layers.set(p,l);resize.observe(p)}
     else if(!dirty&&l.dataset.page===String(page))continue
-    l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden)
-    l.style.cursor=mode==='text'?'text':mode==='move'?'move':mode==='delete'?'none':'crosshair'
-    l.replaceChildren();for(const a of list)draw(l,a)
+    l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden&&!!mode)
+    l.style.cursor=!mode?'':mode==='text'?'text':mode==='move'?'move':mode==='delete'?'none':'crosshair'
+    // Keep the active textarea attached so focus and IME composition survive.
+    for(const node of l.querySelectorAll('.ix-item'))node.remove()
+    for(const a of list)if(a.id!==edit?.id)draw(l,a)
    }
    dirty=false
   }
@@ -163,7 +168,7 @@ module.exports=class InkExtras extends Plugin{
     if(!cancel&&box.value.trim()&&box.value!==a.text)put({...a,text:box.value})
     refresh()
    }
-   edit={box,finish};box.onblur=()=>finish();box.oninput=fit
+   edit={box,finish,id:a.id};box.onblur=()=>finish();box.oninput=fit
    box.focus();fit()
   }
   function point(l,e){
@@ -207,10 +212,10 @@ module.exports=class InkExtras extends Plugin{
    d.last={x,y}
   }
   on('pointerdown',e=>{
-   if(bar.hidden||e.button!==0||drag||e.target===edit?.box)return
+   if(bar.hidden||!mode||e.button!==0||drag||e.target===edit?.box)return
    const l=e.target.closest?.('.ix-layer')
    if(!l||!root.contains(l))return
-   stop(e);if(edit){edit.finish();return}
+   stop(e);edit?.finish()
    const n=e.target.closest('.ix-item'),old=items().find(a=>a.id===n?.dataset.id)
    const p=point(l,e),a={...p,id:crypto.getRandomValues(new Uint32Array(4)).join('-'),kind:mode,page:+l.dataset.page,color:color.value,size:+size.value/8}
    if(mode==='delete'){
