@@ -59,10 +59,20 @@ assert.equal(await p.locator('.ix-arrow').count(),0)
 await p.keyboard.press('Control+z');await p.waitForTimeout(60)
 assert.equal(await p.locator('.ix-arrow').count(),1)
 const rect=await p.locator('.ix-item').first().boundingBox()
-await drag(10,rect.y+15,385,rect.y+15)
+const y=Math.round(rect.y)+15
+await p.mouse.move(10,y);await p.mouse.down()
+for(const x of [38,100,210,320,385]){
+ await p.mouse.move(x,y)
+ const ring=await p.locator('.ix-ring.ix-pressed').boundingBox()
+ assert.equal(ring.x+10,x);assert.equal(ring.y+10,y)
+}
+await p.mouse.up();await p.waitForTimeout(60)
+assert.equal(await p.locator('.ix-pressed').count(),0)
 assert.equal(await p.locator('.ix-item').count(),1)
 await p.keyboard.press('Control+z');await p.waitForTimeout(60)
 assert.equal(await p.locator('.ix-item').count(),5)
+await tool('文字')
+assert.equal(await p.locator('.ix-ring').isVisible(),false)
 assert.deepEqual(errors,[])
 console.log('PASS')
 }finally{await browser.close()}

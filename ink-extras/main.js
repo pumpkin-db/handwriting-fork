@@ -69,11 +69,24 @@ module.exports=class InkExtras extends Plugin{
   const history=[],buttons={},layers=new Map(),ctrl=new win.AbortController()
   const items=()=>this.db.files[file.path]??[]
   const on=(type,fn)=>win.addEventListener(type,fn,{capture:true,signal:ctrl.signal})
+  const ring=el(root.ownerDocument.body,'div','ix-ring')
+  ring.hidden=true
+  function cursor(e,down){
+   ring.hidden=false
+   ring.classList.toggle('ix-pressed',down)
+   ring.style.transform='translate3d('+(e.clientX-10)+'px,'+(e.clientY-10)+'px,0)'
+  }
+  on('blur',e=>{if(e.target===win)ring.hidden=true})
+  on('pointerout',e=>{
+   if(!drag?.removed&&!root.contains(e.relatedTarget))ring.hidden=true
+  })
   function btn(icon,label,fn){
    const b=el(bar,'button','clickable-icon');setIcon(b,icon);b.title=label;b.onclick=fn;return b
   }
   function choose(k){
    edit?.finish();mode=k
+   ring.hidden=true
+   root.classList.toggle('ix-erasing',!bar.hidden&&mode==='delete')
    for(const key in buttons)buttons[key].classList.toggle('is-active',key===k)
    refresh()
   }
@@ -114,7 +127,7 @@ module.exports=class InkExtras extends Plugin{
     if(!l){l=el(p,'div','ix-layer');layers.set(p,l);resize.observe(p)}
     else if(!dirty&&l.dataset.page===String(page))continue
     l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden)
-    l.style.cursor=mode==='text'?'text':mode==='move'?'move':mode==='delete'?'cell':'crosshair'
+    l.style.cursor=mode==='text'?'text':mode==='move'?'move':mode==='delete'?'none':'crosshair'
     l.replaceChildren();for(const a of list)draw(l,a)
    }
    dirty=false
@@ -192,7 +205,7 @@ module.exports=class InkExtras extends Plugin{
     l.setPointerCapture(e.pointerId)
     drag={l,id:e.pointerId,removed:new Set(),nodes:[...l.querySelectorAll('.ix-item')].reverse(),
      byId:new Map(items().map(a=>[a.id,a]))}
-    erase(drag,e);return
+    cursor(e,true);erase(drag,e);return
    }
    if(mode==='text'){if(old?.kind==='text')startText(l,old,n);else startText(l,a);return}
    if(mode==='move'&&!old)return
@@ -200,9 +213,13 @@ module.exports=class InkExtras extends Plugin{
    drag={l,p,a:mode==='move'?old:a,moving:mode==='move',id:e.pointerId,n}
   })
   on('pointermove',e=>{
+   if(!drag&&!bar.hidden&&mode==='delete'){
+    if(root.contains(e.target)&&e.target.closest?.('.ix-layer'))cursor(e,false)
+    else ring.hidden=true
+   }
    if(!drag||drag.id!==e.pointerId)return
    stop(e)
-   if(drag.removed){erase(drag,e);return}
+   if(drag.removed){cursor(e,true);erase(drag,e);return}
    const {l,p,a,moving,n}=drag,q=point(l,e)
    if(Math.hypot(q.x-p.x,q.y-p.y)<0.25)return
    let b={...a,u:q.x,v:q.y}
@@ -218,6 +235,10 @@ module.exports=class InkExtras extends Plugin{
   for(const type of ['pointerup','pointercancel','lostpointercapture'])on(type,e=>{
    if(!drag||drag.id!==e.pointerId)return
    const d=drag;drag=null
+   if(d.removed){
+    if(type==='pointerup'&&d.l.contains(root.ownerDocument.elementFromPoint(e.clientX,e.clientY)))cursor(e,false)
+    else ring.hidden=true
+   }
    if(type==='pointerup'){
     stop(e)
     if(d.removed){
@@ -230,7 +251,7 @@ module.exports=class InkExtras extends Plugin{
   return {file,button,refresh,close(){
    edit?.finish();ctrl.abort();observer.disconnect();resize.disconnect();win.cancelAnimationFrame(frame)
    for(const l of layers.values())l.remove()
-   bar.remove();button.remove()
+   ring.remove();root.classList.remove('ix-erasing');bar.remove();button.remove()
   }}
  }
 }
