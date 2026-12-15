@@ -1,5 +1,5 @@
 const {Plugin,Notice,setIcon}=require('obsidian')
-const tools=[['text','type','文字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['move','move','移动 / 点按改字'],['delete','eraser','删除']]
+const tools=[['text','type','文字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['lasso','lasso','套索 / 圈选后拖动，Delete 删除'],['delete','eraser','删除']]
 function el(parent,tag,cls){
  const n=parent.ownerDocument.createElement(tag)
  n.className=cls;parent.append(n);return n
@@ -86,7 +86,10 @@ module.exports=class InkExtras extends Plugin{
   function btn(icon,label,fn){
    const b=el(bar,'button','clickable-icon');setIcon(b,icon);b.title=label;b.onclick=fn;return b
   }
+  const selected=new Set()
   function choose(k){
+   for(const l of layers.values())l.querySelector('.ix-selection')?.remove()
+   selected.clear()
    edit?.finish();mode=k
    ring.hidden=true
    root.classList.toggle('ix-erasing',!bar.hidden&&mode==='delete')
@@ -103,6 +106,7 @@ module.exports=class InkExtras extends Plugin{
   size.value='16'
   function step(redo){
    if(drag)return
+   selected.clear();refresh()
    edit?.finish()
    const [from,to]=redo?[future,past]:[past,future]
    if(!from.length)return
@@ -142,10 +146,17 @@ module.exports=class InkExtras extends Plugin{
     if(!l){l=el(p,'div','ix-layer');layers.set(p,l);resize.observe(p)}
     else if(!dirty&&l.dataset.page===String(page))continue
     l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden&&!!mode)
-    l.style.cursor=!mode?'':mode==='text'?'text':mode==='move'?'move':mode==='delete'?'none':'crosshair'
+    l.style.cursor=!mode?'':mode==='text'?'text':mode==='delete'?'none':'crosshair'
     // Keep the active textarea attached so focus and IME composition survive.
     for(const node of l.querySelectorAll('.ix-item'))node.remove()
     for(const a of list)if(a.id!==edit?.id)draw(l,a)
+    l.querySelector('.ix-selection')?.remove()
+    const group=selectedNodes(l)
+    if(group.length){
+     const b=bounds(l,group)
+     const frame=el(l,'div','ix-selection')
+     Object.assign(frame.style,{left:b.left+'%',top:b.top+'%',width:(b.right-b.left)+'%',height:(b.bottom-b.top)+'%'})
+    }
    }
    dirty=false
   }
@@ -176,7 +187,57 @@ module.exports=class InkExtras extends Plugin{
    return {x:pct((e.clientX-r.left)/r.width),y:pct((e.clientY-r.top)/r.height)}
   }
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
+  function selectedNodes(l){
+   return [...l.querySelectorAll('.ix-item')].filter(n=>selected.has(n.dataset.id))
+  }
+  function bounds(l,nodes){
+   const r=l.getBoundingClientRect(),boxes=nodes.map(n=>n.getBoundingClientRect())
+   return {left:100*(Math.min(...boxes.map(b=>b.left))-r.left)/r.width,
+    right:100*(Math.max(...boxes.map(b=>b.right))-r.left)/r.width,
+    top:100*(Math.min(...boxes.map(b=>b.top))-r.top)/r.height,
+    bottom:100*(Math.max(...boxes.map(b=>b.bottom))-r.top)/r.height}
+  }
+  function inside(path,x,y){
+   let hit=false
+   for(let i=0,j=path.length-1;i<path.length;j=i++){
+    const a=path[i],b=path[j]
+    if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)hit=!hit
+   }
+   return hit
+  }
+  function extend(d,q){
+   if(d.path){
+    d.path.push(q)
+    d.line.setAttribute('points',d.path.map(v=>v.x+','+v.y).join(' '))
+    return
+   }
+   const b=d.bounds
+   d.dx=Math.max(-b.left,Math.min(q.x-d.p.x,100-b.right))
+   d.dy=Math.max(-b.top,Math.min(q.y-d.p.y,100-b.bottom))
+   for(const node of d.group)node.style.translate=(d.dx*d.l.clientWidth/100)+'px '+(d.dy*d.l.clientHeight/100)+'px'
+  }
+  function commitLasso(d){
+   if(d.path){
+    for(const node of d.l.querySelectorAll('.ix-item')){
+     const b=bounds(d.l,[node])
+     if(inside(d.path,(b.left+b.right)/2,(b.top+b.bottom)/2))selected.add(node.dataset.id)
+    }
+   }else if(d.dx||d.dy){
+    replace(items().map(a=>{
+     if(!selected.has(a.id))return a
+     const b={...a,x:a.x+d.dx,y:a.y+d.dy}
+     if(a.kind!=='text'){b.u=a.u+d.dx;b.v=a.v+d.dy}
+     return b
+    }))
+   }
+  }
   on('keydown',e=>{
+   if(!drag&&selected.size&&view===this.app.workspace.activeLeaf?.view&&
+    !e.target.closest?.('textarea,input,[contenteditable=true],.cm-editor')&&['Escape','Delete','Backspace'].includes(e.key)){
+    stop(e)
+    if(e.key!=='Escape')replace(items().filter(a=>!selected.has(a.id)))
+    selected.clear();refresh();return
+   }
    if(edit&&e.target===edit.box){
     if(!e.isComposing&&(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey))){stop(e);edit.finish(e.key==='Escape')}
     else e.stopImmediatePropagation()
@@ -225,9 +286,27 @@ module.exports=class InkExtras extends Plugin{
     cursor(e,true);erase(drag,e);return
    }
    if(mode==='text'){if(old?.kind==='text')startText(l,old,n);else startText(l,a);return}
-   if(mode==='move'&&!old)return
    l.setPointerCapture(e.pointerId)
-   drag={l,p,a:mode==='move'?old:a,moving:mode==='move',id:e.pointerId,n}
+   drag={l,p,a,id:e.pointerId}
+   if(mode==='lasso'){
+    const frame=l.querySelector('.ix-selection')
+    if(e.target!==frame){
+     selected.clear();frame?.remove()
+     if(old)selected.add(old.id)
+    }
+    const nodes=selectedNodes(l)
+    if(nodes.length){
+     drag.bounds=bounds(l,nodes)
+     drag.group=frame?.isConnected?[...nodes,frame]:nodes
+    }else{
+     const svg=root.ownerDocument.createElementNS('http://www.w3.org/2000/svg','svg')
+     svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('preserveAspectRatio','none')
+     svg.classList.add('ix-rope')
+     drag.line=root.ownerDocument.createElementNS(svg.namespaceURI,'polygon')
+     drag.line.setAttribute('vector-effect','non-scaling-stroke')
+     svg.append(drag.line);l.append(svg);drag.path=[p]
+    }
+   }
   })
   on('pointermove',e=>{
    if(!drag&&!bar.hidden&&mode==='delete'){
@@ -237,21 +316,16 @@ module.exports=class InkExtras extends Plugin{
    if(!drag||drag.id!==e.pointerId)return
    stop(e)
    if(drag.removed){cursor(e,true);erase(drag,e);return}
-   const {l,p,a,moving,n}=drag,q=point(l,e)
+   const {l,p,a}=drag,q=point(l,e)
+   if(drag.path||drag.group){extend(drag,q);return}
    if(Math.hypot(q.x-p.x,q.y-p.y)<0.25)return
-   let b={...a,u:q.x,v:q.y}
-   if(moving){
-    const limit=(d,x,y=x)=>Math.max(-Math.min(x,y),Math.min(d,100-Math.max(x,y)))
-    const dx=limit(q.x-p.x,a.x,a.u),dy=limit(q.y-p.y,a.y,a.v)
-    b={...a,x:a.x+dx,y:a.y+dy}
-    if(a.kind!=='text'){b.u=a.u+dx;b.v=a.v+dy}
-    n.hidden=true
-   }
+   const b={...a,u:q.x,v:q.y}
    drag.preview?.remove();drag.preview=draw(l,b);drag.next=b
   })
   for(const type of ['pointerup','pointercancel','lostpointercapture'])on(type,e=>{
    if(!drag||drag.id!==e.pointerId)return
    const d=drag;drag=null
+   d.line?.parentNode?.remove()
    if(d.removed){
     if(type==='pointerup'&&d.l.contains(root.ownerDocument.elementFromPoint(e.clientX,e.clientY)))cursor(e,false)
     else ring.hidden=true
@@ -260,8 +334,9 @@ module.exports=class InkExtras extends Plugin{
     stop(e)
     if(d.removed){
      if(d.removed.size)replace(items().filter(a=>!d.removed.has(a.id)))
-    }else if(d.next)put(d.next)
-    else if(d.moving&&d.a.kind==='text')startText(d.l,d.a,d.n)
+    }else if(d.path||d.group){extend(d,point(d.l,e));commitLasso(d)}
+    else if(d.next)put(d.next)
+
    }
    refresh()
   })

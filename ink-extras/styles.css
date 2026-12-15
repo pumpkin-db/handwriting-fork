@@ -20,3 +20,6 @@
 .ix-ring[hidden]{display:none!important}
 
 .ix-bar button:disabled{opacity:.35;cursor:default}
+
+.ix-layer .ix-selection{position:absolute;outline:1.5px dashed #476bea;outline-offset:3px;background:#476bea10;cursor:move;min-width:5px;min-height:5px}
+.ix-layer svg.ix-rope{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:#476bea18;stroke:#476bea;stroke-width:1.5;stroke-dasharray:5 3}
