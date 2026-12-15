@@ -1,0 +1,12 @@
+.ix-bar:not([hidden]){position:absolute;top:48px;left:50%;transform:translateX(-50%);z-index:9999;background:var(--background-primary,#fff);border:1px solid var(--background-modifier-border,#ddd);box-shadow:0 3px 14px #0002;padding:4px;border-radius:12px;display:flex;align-items:center;flex-wrap:wrap;width:max-content;max-width:96%;gap:2px}
+.ix-bar button.clickable-icon{width:29px;height:29px;padding:5px;box-shadow:none;border-radius:7px}
+.ix-bar button.is-active{color:white;background:var(--interactive-accent,#7056bb)}
+.ix-bar .ix-color{width:24px;height:24px;padding:0;border:none;background:none;cursor:pointer}
+.ix-bar .ix-size{width:53px;padding:0 4px;font-size:13px}
+.page>.ix-layer{position:absolute;inset:0;z-index:99;pointer-events:none;container-type:inline-size;overflow:hidden;text-align:left}
+.page>.ix-layer.ix-on{pointer-events:auto;touch-action:none;user-select:none}
+.ix-layer .ix-item,.ix-layer textarea.ix-input{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;font-family:"Microsoft YaHei",sans-serif;font-weight:400;line-height:1.4;box-sizing:border-box;padding:0;margin:0;letter-spacing:normal}
+.ix-layer textarea.ix-input{background:#fffffff0;border:none;outline:1px dashed currentColor;resize:none;z-index:2;min-height:1.5em;user-select:text}
+.ix-arrow{transform-origin:0 50%;background:currentColor}
+.ix-arrow:after{content:"";position:absolute;right:0;top:-4px;width:10px;height:10px;border-top:2px solid;border-right:2px solid;transform:rotate(45deg)}
+.ix-arrow:before{content:"";position:absolute;inset:-5px 0}

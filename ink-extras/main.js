@@ -1,0 +1,192 @@
+const {Plugin,Notice,setIcon}=require('obsidian')
+const tools=[['text','type','文字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['move','move','移动 / 点按改字'],['delete','eraser','删除']]
+function el(parent,tag,cls){
+ const n=parent.ownerDocument.createElement(tag)
+ n.className=cls;parent.append(n);return n
+}
+function draw(layer,a){
+ const n=el(layer,'div','ix-item')
+ n.dataset.id=a.id
+ n.style.color=a.color
+ if(a.kind==='text'){
+  Object.assign(n.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',maxWidth:(100-a.x)+'%'})
+  n.textContent=a.text
+  return n
+ }
+ const w=layer.clientWidth,h=layer.clientHeight
+ const dx=(a.u-a.x)*w/100,dy=(a.v-a.y)*h/100
+ let width=Math.abs(dx),height=Math.abs(dy)
+ if(a.kind==='circle') width=height=Math.min(width,height)
+ let x=a.x*w/100,y=a.y*h/100
+ if(a.kind==='arrow'){
+  width=Math.hypot(dx,dy);height=2
+  n.style.transform='rotate('+Math.atan2(dy,dx)+'rad)'
+  n.classList.add('ix-arrow')
+ }else{
+  if(dx<0)x-=width
+  if(dy<0)y-=height
+  n.style.border='2px solid'
+  if(a.kind!=='rect')n.style.borderRadius='50%'
+ }
+ Object.assign(n.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'})
+ return n
+}
+module.exports=class InkExtras extends Plugin{
+ async onload(){
+  this.db=(await this.loadData())??{files:{}}
+  this.queue=Promise.resolve()
+  this.views=new Map()
+  this.app.workspace.onLayoutReady(()=>this.sync())
+  for(const event of ['layout-change','file-open','active-leaf-change'])
+   this.registerEvent(this.app.workspace.on(event,()=>this.sync()))
+  this.registerEvent(this.app.vault.on('rename',(file,old)=>{
+   for(const k of Object.keys(this.db.files))if(k===old||k.startsWith(old+'/')){
+    this.db.files[file.path+k.slice(old.length)]=this.db.files[k];delete this.db.files[k]
+   }
+   this.save();this.sync()
+  }))
+  this.addCommand({id:'toggle',name:'PDF 文字与图形',callback:()=>{
+   this.sync();this.views.get(this.app.workspace.activeLeaf?.view)?.button.click()
+  }})
+ }
+ save(){
+  this.queue=this.queue.then(()=>this.saveData(this.db)).catch(()=>new Notice('Ink Extras 保存失败，请检查磁盘权限'))
+ }
+ sync(){
+  const active=new Set(this.app.workspace.getLeavesOfType('pdf').map(l=>l.view))
+  for(const [v,s] of this.views)if(!active.has(v)||v.file!==s.file||!s.button.isConnected){
+   s.close();this.views.delete(v)
+  }
+  for(const v of active)if(v.file&&!this.views.has(v))this.views.set(v,this.attach(v))
+ }
+ onunload(){for(const s of this.views.values())s.close();this.views.clear()}
+ attach(view){
+  const file=view.file, root=view.contentEl,win=root.ownerDocument.defaultView
+  const button=view.addAction('shapes','文字与图形',()=>toggle())
+  const bar=el(root,'div','ix-bar handwriting-mobile-tools-extra')
+  bar.hidden=true
+  let mode='text',edit,drag,frame,dirty=true
+  const history=[],buttons={},layers=new Map(),ctrl=new win.AbortController()
+  const items=()=>this.db.files[file.path]??[]
+  const on=(type,fn)=>win.addEventListener(type,fn,{capture:true,signal:ctrl.signal})
+  function btn(icon,label,fn){
+   const b=el(bar,'button','clickable-icon');setIcon(b,icon);b.title=label;b.onclick=fn;return b
+  }
+  function choose(k){
+   edit?.finish();mode=k
+   for(const key in buttons)buttons[key].classList.toggle('is-active',key===k)
+   refresh()
+  }
+  for(const [k,i,l] of tools)buttons[k]=btn(i,l,()=>choose(k))
+  const color=el(bar,'input','ix-color');color.type='color';color.value='#d32e42';color.title='颜色'
+  const size=el(bar,'select','ix-size');size.title='字号'
+  for(const v of [12,16,20,24,32])size.add(new win.Option(v,v))
+  size.value='16'
+  btn('undo','撤销本次批注',()=>{edit?.finish();if(history.length)replace(history.pop(),false)})
+  btn('x','收起，返回手写',()=>toggle(false))
+  function toggle(open=bar.hidden){
+   bar.hidden=!open;button.classList.toggle('is-active',open);choose(mode)
+  }
+  const replace=(next,remember=true)=>{
+   if(remember){history.push(items());if(history.length>60)history.shift()}
+   this.db.files[file.path]=next;this.save()
+   for(const s of this.views.values())if(s.file===file)s.refresh()
+  }
+  function put(a){replace([...items().filter(b=>b.id!==a.id),a])}
+  function refresh(){dirty=true;schedule()}
+  function schedule(){if(!frame)frame=win.requestAnimationFrame(render)}
+  const resize=new win.ResizeObserver(refresh)
+  function render(){
+   frame=0
+   for(const [p,l] of layers)if(!root.contains(p)||l.parentNode!==p){
+    resize.unobserve(p);layers.delete(p);l.remove()
+   }
+   if(drag||edit)return
+   for(const p of root.querySelectorAll('div.page[data-page-number]')){
+    const page=Number(p.dataset.pageNumber),list=items().filter(a=>a.page===page)
+    let l=layers.get(p)
+    if(bar.hidden&&!list.length){if(l){resize.unobserve(p);l.remove();layers.delete(p)}continue}
+    if(!l){l=el(p,'div','ix-layer');layers.set(p,l);resize.observe(p)}
+    else if(!dirty&&l.dataset.page===String(page))continue
+    l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden)
+    l.style.cursor=mode==='text'?'text':mode==='move'?'move':'crosshair'
+    l.replaceChildren();for(const a of list)draw(l,a)
+   }
+   dirty=false
+  }
+  const observer=new win.MutationObserver(schedule)
+  observer.observe(root,{childList:true,subtree:true});schedule()
+  function startText(l,a,n){
+   if(n)n.hidden=true
+   const box=el(l,'textarea','ix-input')
+   Object.assign(box.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',color:a.color,width:(100-a.x)+'%'})
+   box.value=a.text||'';box.placeholder='输入文字'
+   function fit(){box.style.height='auto';box.style.height=box.scrollHeight+4+'px'}
+   const finish=(cancel=false)=>{
+    if(edit?.box!==box)return
+    edit=null;box.remove()
+    if(!cancel&&box.value.trim()&&box.value!==a.text)put({...a,text:box.value})
+    refresh()
+   }
+   edit={box,finish};box.onblur=()=>finish();box.oninput=fit
+   box.focus();fit()
+  }
+  function point(l,e){
+   const r=l.getBoundingClientRect(),pct=v=>Math.max(0,Math.min(100,v*100))
+   return {x:pct((e.clientX-r.left)/r.width),y:pct((e.clientY-r.top)/r.height)}
+  }
+  function stop(e){e.preventDefault();e.stopImmediatePropagation()}
+  on('keydown',e=>{
+   if(edit&&e.target===edit.box){
+    if(!e.isComposing&&(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey))){stop(e);edit.finish(e.key==='Escape')}
+    else e.stopImmediatePropagation()
+   }else if(e.key==='Escape'&&!bar.hidden&&view===this.app.workspace.activeLeaf?.view)toggle(false)
+  })
+  on('pointerdown',e=>{
+   if(bar.hidden||e.button!==0||drag||e.target===edit?.box)return
+   const l=e.target.closest?.('.ix-layer')
+   if(!l||!root.contains(l))return
+   stop(e);if(edit){edit.finish();return}
+   const n=e.target.closest('.ix-item'),old=items().find(a=>a.id===n?.dataset.id)
+   const p=point(l,e),a={...p,id:crypto.getRandomValues(new Uint32Array(4)).join('-'),kind:mode,page:+l.dataset.page,color:color.value,size:+size.value/8}
+   if(old&&mode==='delete'){replace(items().filter(b=>b!==old));return}
+   if(mode==='delete')return
+   if(mode==='text'){if(old?.kind==='text')startText(l,old,n);else startText(l,a);return}
+   if(mode==='move'&&!old)return
+   l.setPointerCapture(e.pointerId)
+   drag={l,p,a:mode==='move'?old:a,moving:mode==='move',id:e.pointerId,n}
+  })
+  on('pointermove',e=>{
+   if(!drag||drag.id!==e.pointerId)return
+   stop(e)
+   const {l,p,a,moving,n}=drag,q=point(l,e)
+   if(Math.hypot(q.x-p.x,q.y-p.y)<0.25)return
+   let b={...a,u:q.x,v:q.y}
+   if(moving){
+    const limit=(d,x,y=x)=>Math.max(-Math.min(x,y),Math.min(d,100-Math.max(x,y)))
+    const dx=limit(q.x-p.x,a.x,a.u),dy=limit(q.y-p.y,a.y,a.v)
+    b={...a,x:a.x+dx,y:a.y+dy}
+    if(a.kind!=='text'){b.u=a.u+dx;b.v=a.v+dy}
+    n.hidden=true
+   }
+   drag.preview?.remove();drag.preview=draw(l,b);drag.next=b
+  })
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])on(type,e=>{
+   if(!drag||drag.id!==e.pointerId)return
+   const d=drag;drag=null
+   if(type==='pointerup'){
+    stop(e)
+    if(d.next)put(d.next)
+    else if(d.moving&&d.a.kind==='text')startText(d.l,d.a,d.n)
+   }
+   refresh()
+  })
+  return {file,button,refresh,close(){
+   edit?.finish();ctrl.abort();observer.disconnect();resize.disconnect();win.cancelAnimationFrame(frame)
+   for(const l of layers.values())l.remove()
+   bar.remove();button.remove()
+  }}
+ }
+}
+
+
