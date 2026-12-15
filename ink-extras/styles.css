@@ -6,7 +6,9 @@
 .page>.ix-layer{position:absolute;inset:0;z-index:99;pointer-events:none;container-type:inline-size;overflow:hidden;text-align:left}
 .page>.ix-layer.ix-on{pointer-events:auto;touch-action:none;user-select:none}
 .ix-layer .ix-item,.ix-layer textarea.ix-input{position:absolute;white-space:pre-wrap;overflow-wrap:anywhere;font-family:"Microsoft YaHei",sans-serif;font-weight:400;line-height:1.4;box-sizing:border-box;padding:0;margin:0;letter-spacing:normal}
-.ix-layer textarea.ix-input{background:#fffffff0;border:none;outline:1px dashed currentColor;resize:none;z-index:2;min-height:1.5em;user-select:text}
+.ix-layer textarea.ix-input{background:transparent!important;border:0!important;outline:0!important;box-shadow:none!important;resize:none;z-index:2;min-width:0;min-height:0;user-select:text;overflow:hidden;white-space:pre;caret-color:currentColor}
 .ix-arrow{transform-origin:0 50%;background:currentColor}
 .ix-arrow:after{content:"";position:absolute;right:0;top:-4px;width:10px;height:10px;border-top:2px solid;border-right:2px solid;transform:rotate(45deg)}
 .ix-arrow:before{content:"";position:absolute;inset:-5px 0}
+
+.ix-layer .ix-item[hidden]{display:none!important}

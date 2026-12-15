@@ -82,7 +82,12 @@ module.exports=class InkExtras extends Plugin{
   const size=el(bar,'select','ix-size');size.title='字号'
   for(const v of [12,16,20,24,32])size.add(new win.Option(v,v))
   size.value='16'
-  btn('undo','撤销本次批注',()=>{edit?.finish();if(history.length)replace(history.pop(),false)})
+  function undo(){
+   if(drag)return
+   edit?.finish()
+   if(history.length)replace(history.pop(),false)
+  }
+  btn('undo','撤销本次批注 (Ctrl+Z)',undo)
   btn('x','收起，返回手写',()=>toggle(false))
   function toggle(open=bar.hidden){
    bar.hidden=!open;button.classList.toggle('is-active',open);choose(mode)
@@ -109,7 +114,7 @@ module.exports=class InkExtras extends Plugin{
     if(!l){l=el(p,'div','ix-layer');layers.set(p,l);resize.observe(p)}
     else if(!dirty&&l.dataset.page===String(page))continue
     l.dataset.page=page;l.classList.toggle('ix-on',!bar.hidden)
-    l.style.cursor=mode==='text'?'text':mode==='move'?'move':'crosshair'
+    l.style.cursor=mode==='text'?'text':mode==='move'?'move':mode==='delete'?'cell':'crosshair'
     l.replaceChildren();for(const a of list)draw(l,a)
    }
    dirty=false
@@ -119,9 +124,14 @@ module.exports=class InkExtras extends Plugin{
   function startText(l,a,n){
    if(n)n.hidden=true
    const box=el(l,'textarea','ix-input')
-   Object.assign(box.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',color:a.color,width:(100-a.x)+'%'})
-   box.value=a.text||'';box.placeholder='输入文字'
-   function fit(){box.style.height='auto';box.style.height=box.scrollHeight+4+'px'}
+   Object.assign(box.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',color:a.color,maxWidth:(100-a.x)+'%'})
+   box.value=a.text||'';box.rows=1
+   function fit(){
+    box.style.whiteSpace='pre';box.style.width='1.3em'
+    box.style.width=(box.scrollWidth+3)+'px'
+    box.style.whiteSpace='pre-wrap';box.style.height='auto'
+    box.style.height=box.scrollHeight+'px'
+   }
    const finish=(cancel=false)=>{
     if(edit?.box!==box)return
     edit=null;box.remove()
@@ -140,8 +150,37 @@ module.exports=class InkExtras extends Plugin{
    if(edit&&e.target===edit.box){
     if(!e.isComposing&&(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey))){stop(e);edit.finish(e.key==='Escape')}
     else e.stopImmediatePropagation()
+   }else if(!bar.hidden&&view===this.app.workspace.activeLeaf?.view&&
+    (e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.code==='KeyZ'&&
+    !e.target.closest?.('textarea,input,[contenteditable=true],.cm-editor')){
+    stop(e);undo()
    }else if(e.key==='Escape'&&!bar.hidden&&view===this.app.workspace.activeLeaf?.view)toggle(false)
   })
+  // Test actual screen positions, including a forgiving margin around thin lines.
+  function erase(d,e){
+   const x=e.clientX,y=e.clientY,r=d.l.getBoundingClientRect()
+   const from=d.last||{x,y}
+   const steps=Math.max(1,Math.ceil(Math.hypot(x-from.x,y-from.y)/5))
+   for(let i=1;i<=steps;i++){
+    const px=from.x+(x-from.x)*i/steps,py=from.y+(y-from.y)*i/steps
+    for(const n of d.nodes){
+     if(d.removed.has(n.dataset.id))continue
+     const b=n.getBoundingClientRect()
+     if(px<b.left-9||px>b.right+9||py<b.top-9||py>b.bottom+9)continue
+     if(n.classList.contains('ix-arrow')){
+      const a=d.byId.get(n.dataset.id)
+      const dx=(a.u-a.x)*r.width/100,dy=(a.v-a.y)*r.height/100
+      const ax=px-r.left-a.x*r.width/100,ay=py-r.top-a.y*r.height/100
+      const t=Math.min(1,Math.max(0,(ax*dx+ay*dy)/(dx*dx+dy*dy||1)))
+      if(Math.hypot(ax-t*dx,ay-t*dy)>11)continue
+     }else if(n.style.borderRadius){
+      if(Math.hypot((px-b.left-b.width/2)/(b.width/2+9),(py-b.top-b.height/2)/(b.height/2+9))>1)continue
+     }
+     d.removed.add(n.dataset.id);n.hidden=true;break
+    }
+   }
+   d.last={x,y}
+  }
   on('pointerdown',e=>{
    if(bar.hidden||e.button!==0||drag||e.target===edit?.box)return
    const l=e.target.closest?.('.ix-layer')
@@ -149,8 +188,12 @@ module.exports=class InkExtras extends Plugin{
    stop(e);if(edit){edit.finish();return}
    const n=e.target.closest('.ix-item'),old=items().find(a=>a.id===n?.dataset.id)
    const p=point(l,e),a={...p,id:crypto.getRandomValues(new Uint32Array(4)).join('-'),kind:mode,page:+l.dataset.page,color:color.value,size:+size.value/8}
-   if(old&&mode==='delete'){replace(items().filter(b=>b!==old));return}
-   if(mode==='delete')return
+   if(mode==='delete'){
+    l.setPointerCapture(e.pointerId)
+    drag={l,id:e.pointerId,removed:new Set(),nodes:[...l.querySelectorAll('.ix-item')].reverse(),
+     byId:new Map(items().map(a=>[a.id,a]))}
+    erase(drag,e);return
+   }
    if(mode==='text'){if(old?.kind==='text')startText(l,old,n);else startText(l,a);return}
    if(mode==='move'&&!old)return
    l.setPointerCapture(e.pointerId)
@@ -159,6 +202,7 @@ module.exports=class InkExtras extends Plugin{
   on('pointermove',e=>{
    if(!drag||drag.id!==e.pointerId)return
    stop(e)
+   if(drag.removed){erase(drag,e);return}
    const {l,p,a,moving,n}=drag,q=point(l,e)
    if(Math.hypot(q.x-p.x,q.y-p.y)<0.25)return
    let b={...a,u:q.x,v:q.y}
@@ -176,7 +220,9 @@ module.exports=class InkExtras extends Plugin{
    const d=drag;drag=null
    if(type==='pointerup'){
     stop(e)
-    if(d.next)put(d.next)
+    if(d.removed){
+     if(d.removed.size)replace(items().filter(a=>!d.removed.has(a.id)))
+    }else if(d.next)put(d.next)
     else if(d.moving&&d.a.kind==='text')startText(d.l,d.a,d.n)
    }
    refresh()
