@@ -36,6 +36,7 @@ module.exports=class InkExtras extends Plugin{
   this.db=(await this.loadData())??{files:{}}
   this.queue=Promise.resolve()
   this.views=new Map()
+  this.histories=new WeakMap()
   this.app.workspace.onLayoutReady(()=>this.sync())
   for(const event of ['layout-change','file-open','active-leaf-change'])
    this.registerEvent(this.app.workspace.on(event,()=>this.sync()))
@@ -66,7 +67,9 @@ module.exports=class InkExtras extends Plugin{
   const bar=el(root,'div','ix-bar handwriting-mobile-tools-extra')
   bar.hidden=true
   let mode='text',edit,drag,frame,dirty=true
-  const history=[],buttons={},layers=new Map(),ctrl=new win.AbortController()
+  if(!this.histories.has(file))this.histories.set(file,{past:[],future:[]})
+  const {past,future}=this.histories.get(file)
+  const buttons={},layers=new Map(),ctrl=new win.AbortController()
   const items=()=>this.db.files[file.path]??[]
   const on=(type,fn)=>win.addEventListener(type,fn,{capture:true,signal:ctrl.signal})
   const ring=el(root.ownerDocument.body,'div','ix-ring')
@@ -95,23 +98,32 @@ module.exports=class InkExtras extends Plugin{
   const size=el(bar,'select','ix-size');size.title='字号'
   for(const v of [12,16,20,24,32])size.add(new win.Option(v,v))
   size.value='16'
-  function undo(){
+  function step(redo){
    if(drag)return
    edit?.finish()
-   if(history.length)replace(history.pop(),false)
+   const [from,to]=redo?[future,past]:[past,future]
+   if(!from.length)return
+   to.push(items())
+   replace(from.pop(),false)
   }
-  btn('undo','撤销本次批注 (Ctrl+Z)',undo)
+  const undoButton=btn('undo','撤销 (Ctrl+Z)',()=>step(false))
+  const redoButton=btn('redo','重做 (Ctrl+Y / Ctrl+Shift+Z)',()=>step(true))
+  function updateButtons(){
+   undoButton.disabled=!past.length
+   redoButton.disabled=!future.length
+  }
+  updateButtons()
   btn('x','收起，返回手写',()=>toggle(false))
   function toggle(open=bar.hidden){
    bar.hidden=!open;button.classList.toggle('is-active',open);choose(mode)
   }
   const replace=(next,remember=true)=>{
-   if(remember){history.push(items());if(history.length>60)history.shift()}
+   if(remember){future.length=0;past.push(items());if(past.length>60)past.shift()}
    this.db.files[file.path]=next;this.save()
    for(const s of this.views.values())if(s.file===file)s.refresh()
   }
   function put(a){replace([...items().filter(b=>b.id!==a.id),a])}
-  function refresh(){dirty=true;schedule()}
+  function refresh(){updateButtons();dirty=true;schedule()}
   function schedule(){if(!frame)frame=win.requestAnimationFrame(render)}
   const resize=new win.ResizeObserver(refresh)
   function render(){
@@ -164,9 +176,9 @@ module.exports=class InkExtras extends Plugin{
     if(!e.isComposing&&(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey))){stop(e);edit.finish(e.key==='Escape')}
     else e.stopImmediatePropagation()
    }else if(!bar.hidden&&view===this.app.workspace.activeLeaf?.view&&
-    (e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.code==='KeyZ'&&
+    (e.ctrlKey||e.metaKey)&&!e.altKey&&!e.isComposing&&(e.code==='KeyZ'||(e.code==='KeyY'&&!e.shiftKey))&&
     !e.target.closest?.('textarea,input,[contenteditable=true],.cm-editor')){
-    stop(e);undo()
+    stop(e);step(e.code==='KeyY'||e.shiftKey)
    }else if(e.key==='Escape'&&!bar.hidden&&view===this.app.workspace.activeLeaf?.view)toggle(false)
   })
   // Test actual screen positions, including a forgiving margin around thin lines.

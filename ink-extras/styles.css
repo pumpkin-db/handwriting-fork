@@ -18,3 +18,5 @@
 .ix-ring{position:fixed;top:0;left:0;width:20px;height:20px;box-sizing:border-box;border:1.5px dashed #31343a;border-radius:50%;box-shadow:0 0 0 1px white;pointer-events:none;z-index:2147483646;will-change:transform;transition:none!important}
 .ix-ring.ix-pressed{border:2px solid #d5374c;background:#d5374c25}
 .ix-ring[hidden]{display:none!important}
+
+.ix-bar button:disabled{opacity:.35;cursor:default}
