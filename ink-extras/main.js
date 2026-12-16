@@ -1,5 +1,5 @@
 const {Plugin,Notice,setIcon}=require('obsidian')
-const tools=[['text','type','文字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['lasso','lasso','套索 / 圈选后拖动，Delete 删除'],['delete','eraser','删除']]
+const tools=[['text','type','文字 / 单击定位，双击改字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['lasso','lasso','套索 / 圈选后拖动，Delete 删除'],['delete','eraser','删除']]
 function el(parent,tag,cls){
  const n=parent.ownerDocument.createElement(tag)
  n.className=cls;parent.append(n);return n
@@ -94,7 +94,9 @@ module.exports=class InkExtras extends Plugin{
    const b=el(bar,'button','clickable-icon');setIcon(b,icon);b.title=label;b.onclick=fn;return b
   }
   const selected=new Set()
+  let textTap
   function choose(k){
+   textTap=null
    for(const l of layers.values())l.querySelector('.ix-selection')?.remove()
    selected.clear()
    edit?.finish();mode=k
@@ -183,6 +185,8 @@ module.exports=class InkExtras extends Plugin{
    }
    box.value=a.text||'';box.rows=1
    function fit(){
+    // An empty editor must never intercept a nearby placement click.
+    box.style.pointerEvents=box.value?'auto':'none'
     box.style.whiteSpace='pre';box.style.width='1.3em'
     box.style.width=(box.scrollWidth+3)+'px'
     box.style.whiteSpace='pre-wrap';box.style.height='auto'
@@ -300,7 +304,14 @@ module.exports=class InkExtras extends Plugin{
      byId:new Map(items().map(a=>[a.id,a]))}
     cursor(e,true);erase(drag,e);return
    }
-   if(mode==='text'){if(old?.kind==='text')startText(l,old,n);else startText(l,a);return}
+   if(mode==='text'){
+    const again=old?.kind==='text'&&textTap?.id===old.id&&
+     e.timeStamp-textTap.time<450&&Math.hypot(e.clientX-textTap.x,e.clientY-textTap.y)<2
+    textTap=!again&&old?.kind==='text'?{id:old.id,x:e.clientX,y:e.clientY,time:e.timeStamp}:null
+    if(again)startText(l,old,n)
+    else startText(l,a)
+    return
+   }
    l.setPointerCapture(e.pointerId)
    drag={l,p,a,id:e.pointerId}
    if(mode==='lasso'){
