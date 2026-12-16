@@ -1,5 +1,5 @@
 const {Plugin,Notice,setIcon}=require('obsidian')
-const tools=[['text','type','文字 / 单击定位，双击改字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['lasso','lasso','套索 / 圈选后拖动，Delete 删除'],['delete','eraser','删除']]
+const tools=[['text','type','文字 / 单击定位，双击改字'],['rect','square','矩形'],['arrow','move-up-right','箭头'],['circle','circle','正圆'],['ellipse','circle-dashed','椭圆'],['laser','pointer','激光笔 / 按住拖动，松开淡出'],['lasso','lasso','套索 / 圈选后拖动，Delete 删除'],['delete','eraser','删除']]
 function el(parent,tag,cls){
  const n=parent.ownerDocument.createElement(tag)
  n.className=cls;parent.append(n);return n
@@ -94,14 +94,58 @@ module.exports=class InkExtras extends Plugin{
    const b=el(bar,'button','clickable-icon');setIcon(b,icon);b.title=label;b.onclick=fn;return b
   }
   const selected=new Set()
+  // Excalidraw-style transient trails: fade by age and distance from the tip.
+  const trails=new Set()
+  function startLaser(l,e){
+   const svg=root.ownerDocument.createElementNS('http://www.w3.org/2000/svg','svg')
+   svg.classList.add('ix-laser')
+   svg.setAttribute('viewBox','0 0 100 100')
+   svg.setAttribute('preserveAspectRatio','none')
+   svg.style.color=color.value
+   l.append(svg)
+   const segments=[]
+   let prev=point(l,e),frameId
+   function add(event){
+    const q=point(l,event)
+    const line=root.ownerDocument.createElementNS(svg.namespaceURI,'line')
+    for(const [attr,v] of Object.entries({x1:prev.x,y1:prev.y,x2:q.x,y2:q.y,'vector-effect':'non-scaling-stroke'}))line.setAttribute(attr,v)
+    prev=q;svg.append(line)
+    segments.push({line,time:win.performance.now()})
+    if(segments.length>50)segments.shift().line.remove()
+   }
+   function clear(){
+    win.cancelAnimationFrame(frameId);svg.remove();trails.delete(trail)
+   }
+   function paint(now){
+    while(segments.length&&now-segments[0].time>=1000)segments.shift().line.remove()
+    if(!svg.isConnected||(!segments.length&&drag?.laser!==trail)){clear();return}
+    segments.forEach(({line,time},i)=>{
+     const t=Math.max(0,(now-time)/1000,(segments.length-1-i)/50)
+     const strength=1-t*t
+     line.style.strokeWidth=String(5*strength)
+     line.style.opacity=String(strength)
+    })
+    frameId=win.requestAnimationFrame(paint)
+   }
+   const trail={add,clear}
+   trails.add(trail);add(e);frameId=win.requestAnimationFrame(paint)
+   return trail
+  }
+  function resetLaser(){
+   if(drag?.laser)drag=null
+   for(const trail of trails)trail.clear()
+   ring.hidden=true
+  }
+  on('blur',e=>{if(e.target===win&&mode==='laser')resetLaser()})
   let textTap
   function choose(k){
-   textTap=null
+   resetLaser();textTap=null
+   ring.classList.toggle('ix-dot',k==='laser')
    for(const l of layers.values())l.querySelector('.ix-selection')?.remove()
    selected.clear()
    edit?.finish();mode=k
    ring.hidden=true
-   root.classList.toggle('ix-erasing',!bar.hidden&&mode==='delete')
+   root.classList.toggle('ix-erasing',!bar.hidden&&(mode==='delete'||mode==='laser'))
    for(const key in buttons){
     buttons[key].classList.toggle('is-active',key===k)
     buttons[key].setAttribute('aria-pressed',String(key===k))
@@ -298,6 +342,13 @@ module.exports=class InkExtras extends Plugin{
    stop(e);edit?.finish()
    const n=e.target.closest('.ix-item'),old=items().find(a=>a.id===n?.dataset.id)
    const p=point(l,e),a={...p,id:crypto.getRandomValues(new Uint32Array(4)).join('-'),kind:mode,page:+l.dataset.page,color:color.value,size:+size.value/8}
+   if(mode==='laser'){
+    l.setPointerCapture(e.pointerId)
+    ring.style.setProperty('--ix-beam',color.value)
+    cursor(e,true)
+    drag={l,id:e.pointerId,laser:startLaser(l,e)}
+    return
+   }
    if(mode==='delete'){
     l.setPointerCapture(e.pointerId)
     drag={l,id:e.pointerId,removed:new Set(),nodes:[...l.querySelectorAll('.ix-item')].reverse(),
@@ -335,12 +386,14 @@ module.exports=class InkExtras extends Plugin{
    }
   })
   on('pointermove',e=>{
-   if(!drag&&!bar.hidden&&mode==='delete'){
+   if(!drag&&!bar.hidden&&(mode==='delete'||mode==='laser')){
+    if(mode==='laser')ring.style.setProperty('--ix-beam',color.value)
     if(root.contains(e.target)&&e.target.closest?.('.ix-layer'))cursor(e,false)
     else ring.hidden=true
    }
    if(!drag||drag.id!==e.pointerId)return
    stop(e)
+   if(drag.laser){cursor(e,true);drag.laser.add(e);return}
    if(drag.removed){cursor(e,true);erase(drag,e);return}
    const {l,p,a}=drag,q=point(l,e)
    if(drag.path||drag.group){extend(drag,q);return}
@@ -351,6 +404,13 @@ module.exports=class InkExtras extends Plugin{
   for(const type of ['pointerup','pointercancel','lostpointercapture'])on(type,e=>{
    if(!drag||drag.id!==e.pointerId)return
    const d=drag;drag=null
+   if(d.laser){
+    if(type==='pointerup'){
+     stop(e);d.laser.add(e);cursor(e,false)
+     if(!d.l.contains(root.ownerDocument.elementFromPoint(e.clientX,e.clientY)))ring.hidden=true
+    }else resetLaser()
+    schedule();return
+   }
    d.line?.parentNode?.remove()
    if(d.removed){
     if(type==='pointerup'&&d.l.contains(root.ownerDocument.elementFromPoint(e.clientX,e.clientY)))cursor(e,false)
@@ -369,7 +429,7 @@ module.exports=class InkExtras extends Plugin{
   return {file,button,refresh,close(){
    edit?.finish();ctrl.abort();observer.disconnect();resize.disconnect();win.cancelAnimationFrame(frame)
    for(const l of layers.values())l.remove()
-   ring.remove();root.classList.remove('ix-erasing');bar.remove();button.remove()
+   resetLaser();ring.remove();root.classList.remove('ix-erasing');bar.remove();button.remove()
   }}
  }
 }
