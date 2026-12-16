@@ -166,6 +166,12 @@ module.exports=class InkExtras extends Plugin{
    if(n)n.hidden=true
    const box=el(l,'textarea','ix-input')
    Object.assign(box.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',color:a.color,maxWidth:(100-a.x)+'%'})
+   // Store the top edge as before, but anchor new text at the first line's midpoint.
+   if(!n){
+    const linePct=100*parseFloat(win.getComputedStyle(box).lineHeight)/parseFloat(win.getComputedStyle(l).height)
+    a.y=Math.max(0,Math.min(100-linePct,a.y-linePct/2))
+    box.style.top=a.y+'%'
+   }
    box.value=a.text||'';box.rows=1
    function fit(){
     box.style.whiteSpace='pre';box.style.width='1.3em'

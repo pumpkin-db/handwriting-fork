@@ -146,6 +146,26 @@ await p.waitForSelector('.ix-on',{state:'detached'})
 assert.equal(await p.locator('.ix-item').count(),10)
 await p.mouse.click(100,150)
 assert.equal(await box.count(),0)
+await tool('文字');await p.waitForSelector('.ix-on')
+for(const width of [400,800]){
+ await p.locator('.page').first().evaluate((el,w)=>{el.style.width=w+'px';el.style.height=w*.75+'px'},width)
+ for(const size of [12,16,20,24,32]){
+  await p.selectOption('.ix-size',String(size))
+  await p.mouse.click(310,270)
+  const center=loc=>loc.evaluate(el=>el.getBoundingClientRect().top+parseFloat(getComputedStyle(el).lineHeight)/2)
+  assert.ok(Math.abs(await center(box)-270)<0.1)
+  await box.fill('定位测试')
+  await p.keyboard.press('Enter')
+  const saved=p.getByText('定位测试',{exact:true})
+  await saved.waitFor()
+  assert.ok(Math.abs(await center(saved)-270)<0.1)
+  await p.mouse.click(312,270)
+  assert.ok(Math.abs(await center(box)-270)<0.1)
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Control+z')
+  await saved.waitFor({state:'detached'})
+ }
+}
 assert.deepEqual(errors,[])
 console.log('PASS')
 }finally{await browser.close()}
