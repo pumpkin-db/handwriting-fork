@@ -4,12 +4,19 @@ function el(parent,tag,cls){
  const n=parent.ownerDocument.createElement(tag)
  n.className=cls;parent.append(n);return n
 }
+function centerText(node,x){
+ Object.assign(node.style,{
+  textAlign:'center',maxWidth:'100%',width:'max-content',
+  transform:'translateX(clamp('+(-x)+'cqw, -50%, calc('+(100-x)+'cqw - 100%)))'
+ })
+}
 function draw(layer,a){
  const n=el(layer,'div','ix-item')
  n.dataset.id=a.id
  n.style.color=a.color
  if(a.kind==='text'){
   Object.assign(n.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',maxWidth:(100-a.x)+'%'})
+  if(a.centered)centerText(n,a.x)
   n.textContent=a.text
   return n
  }
@@ -166,6 +173,8 @@ module.exports=class InkExtras extends Plugin{
    if(n)n.hidden=true
    const box=el(l,'textarea','ix-input')
    Object.assign(box.style,{left:a.x+'%',top:a.y+'%',fontSize:a.size+'cqw',color:a.color,maxWidth:(100-a.x)+'%'})
+   if(!n)a.centered=true
+   if(a.centered)centerText(box,a.x)
    // Store the top edge as before, but anchor new text at the first line's midpoint.
    if(!n){
     const linePct=100*parseFloat(win.getComputedStyle(box).lineHeight)/parseFloat(win.getComputedStyle(l).height)
